@@ -9,6 +9,7 @@
 mod conn;
 pub mod socks4;
 pub mod socks5;
+pub mod http;
 
 pub use conn::Conn;
 
