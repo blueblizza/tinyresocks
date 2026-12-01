@@ -15,7 +15,7 @@ use std::net::SocketAddrV4;
 
 use tokio::io::AsyncReadExt;
 
-use super::auth::{self, Challenge, REQUEST_HEADER};
+use super::auth::{self, Attempt, Challenge, REQUEST_HEADER};
 use super::{find_challenge, push_line, read_status_line, skip_headers, starts_with_ignore_case, status_code};
 use crate::proxy::{Conn, Error, Established, PumpMode, Target, Upstream};
 
@@ -65,7 +65,8 @@ pub async fn establish(up: &Upstream, mut client: Conn, target: &Target) -> Resu
         }
         let mut relay = up.connect().await?;
         let mut out = req.firstline.clone().into_bytes();
-        if let Some(header) = authorization(up, &req.firstline)? {
+        let (header, attempt) = authorization(up, &req.firstline)?;
+        if let Some(header) = header {
             push_line(&mut out, &header);
         }
         out.extend_from_slice(&req.head);
@@ -91,8 +92,7 @@ pub async fn establish(up: &Upstream, mut client: Conn, target: &Target) -> Resu
 
         match status_code(&line) {
             Some(407) => {
-                let exhausted = up.http_auth().exhausted();
-                if exhausted {
+                if attempt.refused_on_407() {
                     return Err(Error::relay(format!("HTTP Proxy auth failed: {line}")));
                 }
                 if up.http_creds().is_none() {
@@ -188,16 +188,19 @@ fn digest_target(firstline: &str) -> Option<(&str, &str)> {
     Some((method, &path[..path.find(' ')?]))
 }
 
-fn authorization(up: &Upstream, firstline: &str) -> Result<Option<String>, Error> {
-    let (challenge, nc) = up.http_auth().next_request();
-    let (Some(ch), Some((user, pass))) = (challenge, up.http_creds()) else {
-        return Ok(None);
+/// The `Proxy-Authorization` header for the next request, if any, and what
+/// the request is sent with.
+fn authorization(up: &Upstream, firstline: &str) -> Result<(Option<String>, Attempt), Error> {
+    let attempt = up.http_auth().next_request();
+    let (Some(ch), Some((user, pass))) = (&attempt.challenge, up.http_creds()) else {
+        return Ok((None, attempt));
     };
     let (method, uri) = match ch {
         Challenge::Basic => ("", ""),
         Challenge::Digest(_) => digest_target(firstline).ok_or_else(|| Error::relay("malformed request came"))?,
     };
-    Ok(auth::authorization(&ch, user, pass, method, uri, nc))
+    let header = auth::authorization(ch, user, pass, method, uri, attempt.nc);
+    Ok((header, attempt))
 }
 
 #[cfg(test)]

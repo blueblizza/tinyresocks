@@ -7,14 +7,14 @@
 
 use std::net::{SocketAddr, SocketAddrV4};
 
-use super::auth::{self, REQUEST_HEADER};
+use super::auth::{self, Attempt, REQUEST_HEADER};
 use super::{find_challenge, push_line, read_status_line, skip_headers, status_code};
 use crate::config::{DiscloseSrc, OnProxyFail};
 use crate::log::Level;
 use crate::proxy::{Conn, Error, Established, PumpMode, Target, Upstream};
 
-/// Retries after 407. The `count == 1` rule normally stops after one; this
-/// cap only matters when other connections reset the shared state.
+/// Retries after 407. [`Attempt::refused_on_407`] normally stops after one;
+/// this cap only matters when other connections reset the shared state.
 const MAX_ATTEMPTS: usize = 3;
 
 pub async fn establish(up: &Upstream, client: Conn, target: &Target) -> Result<Established, Error> {
@@ -22,14 +22,14 @@ pub async fn establish(up: &Upstream, client: Conn, target: &Target) -> Result<E
 
     for _ in 0..MAX_ATTEMPTS {
         let mut relay = up.connect().await?;
-        relay.write_all(&request(up, target)).await.map_err(Error::relay_io)?;
+        let (req, attempt) = request(up, target);
+        relay.write_all(&req).await.map_err(Error::relay_io)?;
 
         let line = read_status_line(&mut relay).await?;
         let mut tee = Vec::new();
         let why = match status_code(&line) {
             Some(407) => {
-                let exhausted = up.http_auth().exhausted();
-                if exhausted {
+                if attempt.refused_on_407() {
                     format!("HTTP Proxy auth failed: {line}")
                 } else if up.http_creds().is_none() {
                     format!("HTTP Proxy auth required, but no login/password configured: {line}")
@@ -66,13 +66,13 @@ pub async fn establish(up: &Upstream, client: Conn, target: &Target) -> Result<E
 }
 
 /// Builds the CONNECT request (`httpc_mkconnect`).
-fn request(up: &Upstream, target: &Target) -> Vec<u8> {
+fn request(up: &Upstream, target: &Target) -> (Vec<u8>, Attempt) {
     let dest = target.dest;
     let mut req = format!("CONNECT {dest} HTTP/1.0\r\n");
 
-    let (challenge, nc) = up.http_auth().next_request();
-    if let (Some(ch), Some((user, pass))) = (challenge, up.http_creds())
-        && let Some(header) = auth::authorization(&ch, user, pass, "CONNECT", &dest.to_string(), nc)
+    let attempt = up.http_auth().next_request();
+    if let (Some(ch), Some((user, pass))) = (&attempt.challenge, up.http_creds())
+        && let Some(header) = auth::authorization(ch, user, pass, "CONNECT", &dest.to_string(), attempt.nc)
     {
         req += &header;
         req += "\r\n";
@@ -83,7 +83,7 @@ fn request(up: &Upstream, target: &Target) -> Vec<u8> {
         req += "\r\n";
     }
     req += "\r\n";
-    req.into_bytes()
+    (req.into_bytes(), attempt)
 }
 
 fn disclose_header(mode: DiscloseSrc, client: SocketAddrV4) -> Option<String> {
@@ -159,6 +159,49 @@ mod tests {
             heads[1]
                 .contains("Proxy-Authorization: Digest username=\"u\", realm=\"r\", nonce=\"n\", uri=\"1.2.3.4:443\"")
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_challenge_does_not_fail_unauthenticated_request() {
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = crate::net::v4(l.local_addr().unwrap()).unwrap();
+        let mut cfg = config(ProxyType::HttpConnect, addr);
+        cfg.login = Some("u".into());
+        cfg.password = Some("p".into());
+        let up = Arc::new(upstream(cfg));
+
+        let shared = up.clone();
+        let proxy = tokio::spawn(async move {
+            let mut heads = Vec::new();
+            for reply in
+                [&b"HTTP/1.1 407 Auth\r\nProxy-Authenticate: Basic realm=\"x\"\r\n\r\n"[..], b"HTTP/1.1 200 OK\r\n\r\n"]
+            {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(s.read_u8().await.unwrap());
+                }
+                if heads.is_empty() {
+                    // Meanwhile another connection got its 407 and sent its
+                    // first authenticated attempt.
+                    let mut st = shared.http_auth();
+                    st.set_challenge("Proxy-Authenticate: Basic realm=\"x\"");
+                    st.next_request();
+                }
+                heads.push(String::from_utf8(head).unwrap());
+                s.write_all(reply).await.unwrap();
+            }
+            heads
+        });
+
+        let (_peer, client) = pair().await;
+        establish(&up, client, &target()).await.expect("retried with credentials");
+        let heads = proxy.await.unwrap();
+        assert!(!heads[0].contains("Proxy-Authorization"));
+        assert!(heads[1].contains("\r\nProxy-Authorization: Basic dTpw\r\n"));
     }
 
     #[tokio::test]

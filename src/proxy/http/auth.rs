@@ -3,8 +3,12 @@
 //!
 //! The last `Proxy-Authenticate` challenge is kept per instance, so later
 //! connections authenticate up front. `count` is the number of requests sent
-//! since the challenge was stored. A second 407 right after the first
-//! authenticated attempt (`count == 1`) means the credentials are wrong.
+//! since the challenge was stored. A 407 to the first request that answered
+//! a newly stored challenge (`count == 1`) means the credentials are wrong.
+//!
+//! redsocks reads `count` when the 407 arrives, so another connection that
+//! stored a challenge in the meantime can make a request that sent no
+//! credentials fail. Here each request keeps its own [`Attempt`].
 
 use base64::Engine;
 use md5::{Digest as _, Md5};
@@ -28,13 +32,27 @@ pub struct AuthState {
     count: u32,
 }
 
-impl AuthState {
-    /// True if a challenge was already answered once and the proxy still
-    /// says 407.
-    pub fn exhausted(&self) -> bool {
-        self.challenge.is_some() && self.count == 1
-    }
+/// What one request was sent with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    /// The scheme to answer with, if a known challenge is stored.
+    pub challenge: Option<Challenge>,
+    /// Requests sent since the challenge was stored, this one included (the
+    /// Digest nonce count).
+    pub nc: u32,
+    /// Whether any challenge was stored.
+    stored: bool,
+}
 
+impl Attempt {
+    /// A 407 to this request means the credentials were refused: it was the
+    /// first to answer a newly stored challenge.
+    pub fn refused_on_407(&self) -> bool {
+        self.stored && self.nc == 1
+    }
+}
+
+impl AuthState {
     /// Stores the challenge from a `Proxy-Authenticate:` header line and
     /// resets the request counter.
     pub fn set_challenge(&mut self, header_line: &str) {
@@ -43,11 +61,10 @@ impl AuthState {
         self.count = 0;
     }
 
-    /// Counts one more request and returns the scheme to answer with, plus
-    /// the nonce count for Digest.
-    pub fn next_request(&mut self) -> (Option<Challenge>, u32) {
+    /// Counts one more request and returns what it is sent with.
+    pub fn next_request(&mut self) -> Attempt {
         self.count += 1;
-        let ch = self.challenge.as_deref().and_then(|c| {
+        let challenge = self.challenge.as_deref().and_then(|c| {
             if starts_with_ignore_case(c, "Basic") {
                 Some(Challenge::Basic)
             } else if starts_with_ignore_case(c, "Digest") {
@@ -56,7 +73,7 @@ impl AuthState {
                 None
             }
         });
-        (ch, self.count)
+        Attempt { challenge, nc: self.count, stored: self.challenge.is_some() }
     }
 }
 
@@ -251,16 +268,24 @@ mod tests {
     #[test]
     fn state_machine() {
         let mut st = AuthState::default();
-        assert_eq!(st.next_request(), (None, 1));
-        assert!(!st.exhausted());
+        let unauthenticated = st.next_request();
+        assert_eq!((&unauthenticated.challenge, unauthenticated.nc), (&None, 1));
+        assert!(!unauthenticated.refused_on_407());
         st.set_challenge("Proxy-Authenticate:   Digest realm=\"r\", nonce=\"n\"");
-        assert!(!st.exhausted());
-        assert_eq!(st.next_request(), (Some(Challenge::Digest("realm=\"r\", nonce=\"n\"".into())), 1));
-        assert!(st.exhausted());
-        assert_eq!(st.next_request().1, 2);
-        assert!(!st.exhausted());
+        let first = st.next_request();
+        assert_eq!(first.challenge, Some(Challenge::Digest("realm=\"r\", nonce=\"n\"".into())));
+        assert_eq!(first.nc, 1);
+        assert!(first.refused_on_407());
+        // The verdict is fixed when the request is built: the request sent
+        // without credentials still gets its retry.
+        assert!(!unauthenticated.refused_on_407());
+        let second = st.next_request();
+        assert_eq!(second.nc, 2);
+        assert!(!second.refused_on_407(), "a 407 after earlier successes refreshes the challenge");
+        st.set_challenge("Proxy-Authenticate: Unknown x");
+        assert!(st.next_request().refused_on_407(), "an unusable challenge also counts");
         st.set_challenge("proxy-authenticate: basic realm=x");
-        assert_eq!(st.next_request().0, Some(Challenge::Basic));
+        assert_eq!(st.next_request().challenge, Some(Challenge::Basic));
         let h = authorization(&Challenge::Basic, "a", "b", "CONNECT", "x", 1).unwrap();
         assert_eq!(h, "Proxy-Authorization: Basic YTpi");
     }
