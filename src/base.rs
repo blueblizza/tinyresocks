@@ -119,6 +119,16 @@ pub fn enter(b: &BaseConfig, p: &Prepared) -> Result<(), String> {
     if (b.daemon || b.chroot.is_some()) && let Err(e) = std::env::set_current_dir("/") {
         return Err(format!("chdir(\"/\"): {e}"));
     }
+    // Drop root's supplementary groups too, or they survive setgid/setuid.
+    // Only root may call setgroups, so skip it otherwise.
+    // SAFETY: plain geteuid.
+    if (p.uid.is_some() || p.gid.is_some()) && unsafe { libc::geteuid() } == 0 {
+        let groups: Vec<libc::gid_t> = p.gid.into_iter().collect();
+        // SAFETY: the pointer and length describe `groups`.
+        if unsafe { libc::setgroups(groups.len(), groups.as_ptr()) } < 0 {
+            return Err(errno_msg(format!("setgroups({groups:?})")));
+        }
+    }
     if let Some(gid) = p.gid {
         // SAFETY: plain setgid.
         if unsafe { libc::setgid(gid) } < 0 {
