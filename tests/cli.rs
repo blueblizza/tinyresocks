@@ -1,9 +1,34 @@
 //! The binary's command-line behaviour.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_tinyresocks"))
+}
+
+/// A fresh scratch directory, removed on drop even if the test panics.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("tinyresocks-cli-{}-{nanos}", std::process::id()));
+        // create_dir, not create_dir_all: never reuse a leftover directory.
+        std::fs::create_dir(&dir).unwrap();
+        TempDir(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
 }
 
 #[test]
@@ -15,12 +40,10 @@ fn config_test_accepts_example() {
 
 #[test]
 fn config_test_reports_line() {
-    let dir = std::env::temp_dir().join(format!("tinyresocks-cli-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let conf = dir.join("bad.conf");
+    let dir = TempDir::new();
+    let conf = dir.path().join("bad.conf");
     std::fs::write(&conf, "base {\n redirector = generic;\n}\nredsocks {\n type = gopher;\n}\n").unwrap();
     let out = bin().arg("-t").arg("-c").arg(&conf).output().unwrap();
-    std::fs::remove_dir_all(&dir).ok();
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("file parsing error at line "), "{stderr}");
