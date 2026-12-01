@@ -44,7 +44,7 @@ pub fn sanitize_creds(login: Option<String>, password: Option<String>) -> Option
                 log_warn!("Socks5 login can't be more than 255 chars, <{l}> is too long");
                 None
             } else if p.len() > 255 {
-                log_warn!("Socks5 password can't be more than 255 chars, <{p}> is too long");
+                log_warn!("Socks5 password can't be more than 255 chars, it is {} bytes long", p.len());
                 None
             } else {
                 Some((l, p))

@@ -120,10 +120,8 @@ impl Upstream {
     /// Checks the credentials for the proxy type and warns about anything
     /// that will be ignored (`*_instance_init`).
     pub fn new(cfg: RedsocksConfig, keepalive: Keepalive) -> Self {
-        if cfg.proxy == ProxyType::Socks4
-            && let Some(pw) = &cfg.password
-        {
-            log_warn!("password <{pw}> is ignored for socks4 connections");
+        if cfg.proxy == ProxyType::Socks4 && cfg.password.is_some() {
+            log_warn!("password is ignored for socks4 connections");
         }
         if cfg.proxy == ProxyType::HttpRelay {
             log_warn!("{}", http::relay::CVE_WARNING);

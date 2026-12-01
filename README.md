@@ -47,6 +47,7 @@ Differences from redsocks:
 - With a TPROXY `redudp` section, start-up fails if `user`/`group` drop
   the capability to create the transparent sockets that replies are sent
   from. redsocks starts, then drops every reply.
+- Warnings about an ignored or too long password don't log the password.
 - Digest auth also accepts a `qop` list that contains `auth`.
 - redudp keeps one session per client address and destination, not per
   client address. In TPROXY mode a client that sends to several
