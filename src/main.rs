@@ -13,7 +13,6 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use tinyresocks::config::Config;
 use tinyresocks::net::{Keepalive, tcp_listener, udp_socket};
-use tinyresocks::proxy::Upstream;
 use tinyresocks::tcp::{self, Instance, Tracker};
 use tinyresocks::udp::UdpInstance;
 use tinyresocks::{VERSION, base, log_err, log_notice};
@@ -125,12 +124,7 @@ async fn run(cfg: Config, listeners: Listeners, conn_max: u32) -> Result<(), Str
     let described: Vec<(&str, SocketAddrV4)> = cfg.redsocks.iter().map(|r| (r.proxy.name(), r.bindaddr)).collect();
     for (index, (rcfg, listener)) in cfg.redsocks.iter().zip(listeners.tcp).enumerate() {
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| format!("listener: {e}"))?;
-        let inst = Arc::new(Instance {
-            index,
-            upstream: Upstream::new(rcfg.clone(), keepalive),
-            redirector: b.redirector,
-            keepalive,
-        });
+        let inst = Arc::new(Instance::new(index, rcfg.clone(), b));
         tokio::spawn(tcp::serve(listener, inst, tracker.clone()));
     }
     let mut udp = Vec::new();

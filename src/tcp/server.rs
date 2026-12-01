@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 
 use super::{ConnState, Peer, Registration, Tracker, log_finish, pump};
-use crate::config::Redirector;
+use crate::config::{BaseConfig, Redirector, RedsocksConfig};
 use crate::log::Level;
 use crate::net::{Keepalive, original_dst, v4};
 use crate::proxy::{Conn, Target, Upstream};
@@ -18,6 +18,14 @@ pub struct Instance {
     pub upstream: Upstream,
     pub redirector: Redirector,
     pub keepalive: Keepalive,
+}
+
+impl Instance {
+    /// The `index`th `redsocks { }` section, with the settings it takes from `base { }`.
+    pub fn new(index: usize, cfg: RedsocksConfig, base: &BaseConfig) -> Self {
+        let keepalive = Keepalive::from_base(base);
+        Instance { index, upstream: Upstream::new(cfg, keepalive), redirector: base.redirector, keepalive }
+    }
 }
 
 /// Accepts clients forever, honouring the tracker's backoff.
