@@ -5,3 +5,6 @@
 //! then pump bytes in both directions.
 
 pub const VERSION: &str = concat!("tinyresocks/", env!("CARGO_PKG_VERSION"));
+
+#[macro_use]
+pub mod log;
