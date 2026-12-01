@@ -26,6 +26,14 @@ impl Conn {
         &self.buf[self.pos..]
     }
 
+    /// Removes and returns the bytes received but not consumed yet.
+    pub fn take_buffered(&mut self) -> Vec<u8> {
+        let rest = self.buf.split_off(self.pos);
+        self.buf.clear();
+        self.pos = 0;
+        rest
+    }
+
     /// Reads more data into the buffer. EOF is reported as `UnexpectedEof`.
     async fn fill(&mut self) -> io::Result<()> {
         if self.pos > 0 && self.pos == self.buf.len() {

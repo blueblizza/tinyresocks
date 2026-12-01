@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod connect;
+pub mod relay;
 
 use std::io;
 

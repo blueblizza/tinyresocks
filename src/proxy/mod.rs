@@ -125,6 +125,9 @@ impl Upstream {
         {
             log_warn!("password <{pw}> is ignored for socks4 connections");
         }
+        if cfg.proxy == ProxyType::HttpRelay {
+            log_warn!("{}", http::relay::CVE_WARNING);
+        }
         let socks5_creds = match cfg.proxy {
             ProxyType::Socks5 => socks5::sanitize_creds(cfg.login.clone(), cfg.password.clone()),
             _ => None,
@@ -149,18 +152,21 @@ impl Upstream {
     }
 
     pub async fn establish(&self, client: Conn, target: &Target) -> Result<Established, Error> {
-        if self.cfg.proxy == ProxyType::HttpConnect {
-            return http::connect::establish(self, client, target).await;
-        }
-        let mut relay = self.connect().await?;
-        match self.cfg.proxy {
-            ProxyType::Socks4 => socks4::handshake(&mut relay, target.dest, self.cfg.login.as_deref()).await?,
-            ProxyType::Socks5 => {
-                let creds = self.socks5_creds.as_ref().map(|(l, p)| (l.as_str(), p.as_str()));
-                socks5::connect(&mut relay, target.dest, creds).await?
+        let relay = match self.cfg.proxy {
+            ProxyType::HttpConnect => return http::connect::establish(self, client, target).await,
+            ProxyType::HttpRelay => return http::relay::establish(self, client, target).await,
+            ProxyType::Socks4 => {
+                let mut relay = self.connect().await?;
+                socks4::handshake(&mut relay, target.dest, self.cfg.login.as_deref()).await?;
+                relay
             }
-            other => return Err(Error::relay(format!("{} is not implemented yet", other.name()))),
-        }
+            ProxyType::Socks5 => {
+                let mut relay = self.connect().await?;
+                let creds = self.socks5_creds.as_ref().map(|(l, p)| (l.as_str(), p.as_str()));
+                socks5::connect(&mut relay, target.dest, creds).await?;
+                relay
+            }
+        };
         Ok(Established { client, relay, to_client: Vec::new(), mode: PumpMode::Both })
     }
 }
