@@ -193,7 +193,8 @@ fn main() -> ExitCode {
         Ok(l) => l,
         Err(e) => return fail(e),
     };
-    if let Err(e) = base::enter(&cfg.base, &prepared) {
+    let tproxy_udp = cfg.redudp.iter().any(|r| r.is_tproxy());
+    if let Err(e) = base::enter(&cfg.base, &prepared, tproxy_udp) {
         return fail(e);
     }
     if let Some(path) = &opts.pidfile

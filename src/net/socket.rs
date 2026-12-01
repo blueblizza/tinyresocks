@@ -74,6 +74,14 @@ pub fn udp_socket(addr: SocketAddrV4, transparent: bool, recv_origdst: bool) -> 
     Ok(s.into())
 }
 
+/// Checks that this process may still set IP_TRANSPARENT. A TPROXY redudp
+/// needs it for every new reply socket ([`super::transparent_udp_bound_to`]),
+/// and the capability for it is lost when privileges are dropped.
+pub fn check_ip_transparent() -> io::Result<()> {
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    s.set_ip_transparent_v4(true)
+}
+
 fn set_int_opt(s: &Socket, level: libc::c_int, name: libc::c_int, value: libc::c_int) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     // SAFETY: valid fd and a pointer to a c_int of the size we pass.
@@ -87,4 +95,17 @@ fn set_int_opt(s: &Socket, level: libc::c_int, name: libc::c_int, value: libc::c
         )
     };
     if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip_transparent_needs_privileges() {
+        // SAFETY: plain geteuid.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(check_ip_transparent().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
 }

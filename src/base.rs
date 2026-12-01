@@ -96,7 +96,12 @@ pub fn prepare(b: &BaseConfig) -> Result<Prepared, String> {
 
 /// chroot, setgid/setuid, then fork into the background if `daemon` is on.
 /// The parent exits here. The log switches to its configured sink.
-pub fn enter(b: &BaseConfig, p: &Prepared) -> Result<(), String> {
+///
+/// `tproxy_udp` says a TPROXY redudp instance is configured. Its replies are
+/// sent from transparent sockets created at run time, so after dropping
+/// privileges this checks they can still be created, and fails while the
+/// error still reaches the terminal. redsocks drops every reply instead.
+pub fn enter(b: &BaseConfig, p: &Prepared, tproxy_udp: bool) -> Result<(), String> {
     let devnull: Option<File> = if b.daemon {
         Some(
             OpenOptions::new()
@@ -142,6 +147,15 @@ pub fn enter(b: &BaseConfig, p: &Prepared) -> Result<(), String> {
         if unsafe { libc::setuid(uid) } < 0 {
             return Err(errno_msg(format!("setuid({uid})")));
         }
+    }
+    if tproxy_udp
+        && (p.uid.is_some() || p.gid.is_some())
+        && let Err(e) = crate::net::check_ip_transparent()
+    {
+        return Err(format!(
+            "redudp in TPROXY mode can't send replies after dropping privileges: \
+             setsockopt(IP_TRANSPARENT): {e}. Remove `user`/`group` or keep CAP_NET_ADMIN"
+        ));
     }
 
     if b.daemon {

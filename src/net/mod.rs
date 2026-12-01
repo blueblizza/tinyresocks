@@ -6,7 +6,7 @@ mod socket;
 mod udp;
 
 pub use redirector::original_dst;
-pub use socket::{Keepalive, tcp_connect, tcp_listener, udp_socket};
+pub use socket::{Keepalive, check_ip_transparent, tcp_connect, tcp_listener, udp_socket};
 pub use udp::{recv_from_with_origdst, transparent_udp_bound_to};
 
 use std::net::{SocketAddr, SocketAddrV4};

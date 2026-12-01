@@ -44,6 +44,9 @@ Differences from redsocks:
   `debug` sections are skipped with a warning, so stock configs still load.
 - Listening sockets are bound before chroot and setuid. This lets an
   unprivileged daemon listen on privileged ports.
+- With a TPROXY `redudp` section, start-up fails if `user`/`group` drop
+  the capability to create the transparent sockets that replies are sent
+  from. redsocks starts, then drops every reply.
 - Digest auth also accepts a `qop` list that contains `auth`.
 - redudp keeps one session per client address and destination, not per
   client address. In TPROXY mode a client that sends to several
