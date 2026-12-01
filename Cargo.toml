@@ -13,6 +13,9 @@ base64 = "0.22"
 md-5 = "0.10"
 getrandom = "0.3"
 
+[dev-dependencies]
+tokio = { version = "1.54", features = ["test-util"] }
+
 [profile.release]
 lto = true
 codegen-units = 1
