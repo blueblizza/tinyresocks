@@ -97,7 +97,13 @@ impl Session {
         match &mut *relay {
             Relay::Ready(sock) => self.forward(sock, pkt),
             Relay::Pending(queue) if queue.len() >= self.max_queue => {
-                clog!(Level::Warning, self.c(), self.d(), "There are already {} packets in queue. Dropping.", queue.len());
+                clog!(
+                    Level::Warning,
+                    self.c(),
+                    self.d(),
+                    "There are already {} packets in queue. Dropping.",
+                    queue.len()
+                );
             }
             Relay::Pending(queue) => queue.push(pkt.to_vec()),
         }
@@ -190,9 +196,8 @@ async fn idle_timeout(s: &Session, timeout: Duration) {
 
 async fn associate(inst: &UdpInstance, s: &Session) -> Result<(Conn, Arc<UdpSocket>), Error> {
     clog!(Level::Debug, s.c(), s.d(), "via {}", inst.cfg.relayaddr);
-    let stream = tcp_connect(inst.cfg.relayaddr, inst.keepalive)
-        .await
-        .map_err(|e| Error::relay(format!("connect: {e}")))?;
+    let stream =
+        tcp_connect(inst.cfg.relayaddr, inst.keepalive).await.map_err(|e| Error::relay(format!("connect: {e}")))?;
     let mut ctl = Conn::new(stream);
     let creds = inst.creds.as_ref().map(|(l, p)| (l.as_str(), p.as_str()));
     socks5::negotiate(&mut ctl, creds).await?;

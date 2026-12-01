@@ -8,10 +8,10 @@ pub const VERSION: &str = concat!("tinyresocks/", env!("CARGO_PKG_VERSION"));
 
 #[macro_use]
 pub mod log;
-pub mod config;
-pub mod util;
 pub mod base;
+pub mod config;
 pub mod net;
 pub mod proxy;
 pub mod tcp;
 pub mod udp;
+pub mod util;

@@ -112,7 +112,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, ConfigError> {
                         }
                     }
                 }
-                let word = String::from_utf8(buf).map_err(|_| ConfigError::new(start_line, "string is not valid UTF-8"))?;
+                let word =
+                    String::from_utf8(buf).map_err(|_| ConfigError::new(start_line, "string is not valid UTF-8"))?;
                 push(Tok::Word(word));
             }
             c if c.is_ascii_digit() => {
@@ -178,11 +179,10 @@ mod tests {
     #[test]
     fn comments_and_lines() {
         let toks = tokenize("// c1\n/* multi\nline */ a // tail\n b 1// x\n").unwrap();
-        assert_eq!(toks, vec![
-            Token { tok: w("a"), line: 3 },
-            Token { tok: w("b"), line: 4 },
-            Token { tok: w("1"), line: 4 },
-        ]);
+        assert_eq!(
+            toks,
+            vec![Token { tok: w("a"), line: 3 }, Token { tok: w("b"), line: 4 }, Token { tok: w("1"), line: 4 },]
+        );
     }
 
     #[test]

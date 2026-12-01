@@ -155,7 +155,10 @@ mod tests {
         let err = establish(&up, client, &target()).await.err().unwrap();
         assert_eq!(err.msg, "HTTP Proxy auth failed: HTTP/1.1 407 Auth");
         let heads = proxy.await.unwrap();
-        assert!(heads[1].contains("Proxy-Authorization: Digest username=\"u\", realm=\"r\", nonce=\"n\", uri=\"1.2.3.4:443\""));
+        assert!(
+            heads[1]
+                .contains("Proxy-Authorization: Digest username=\"u\", realm=\"r\", nonce=\"n\", uri=\"1.2.3.4:443\"")
+        );
     }
 
     #[tokio::test]

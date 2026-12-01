@@ -175,7 +175,8 @@ mod tests {
         let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         client.send_to(b"ping", bound).await.unwrap();
         let mut buf = [0u8; 64];
-        let (n, from) = tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buf)).await.unwrap().unwrap();
+        let (n, from) =
+            tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buf)).await.unwrap().unwrap();
         assert_eq!(&buf[..n], b"pong");
         assert_eq!(from, bound, "replies come from the redudp listener");
         assert_eq!(inst.session_count(), 1);

@@ -46,10 +46,7 @@ fn decapsulate(pkt: &[u8], dest: SocketAddrV4) -> Result<&[u8], (bool, String)> 
     if pkt[3] != ATYP_IPV4 {
         return Err((false, format!("Got address type #{} instead of expected #{ATYP_IPV4} (IPv4).", pkt[3])));
     }
-    let from = SocketAddrV4::new(
-        Ipv4Addr::new(pkt[4], pkt[5], pkt[6], pkt[7]),
-        u16::from_be_bytes([pkt[8], pkt[9]]),
-    );
+    let from = SocketAddrV4::new(Ipv4Addr::new(pkt[4], pkt[5], pkt[6], pkt[7]), u16::from_be_bytes([pkt[8], pkt[9]]));
     if from != dest {
         return Err((false, format!("Socks5 server relayed packet from unexpected address {from}.")));
     }

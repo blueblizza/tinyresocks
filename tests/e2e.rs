@@ -96,10 +96,7 @@ async fn read_head<R: AsyncBufReadExt + Unpin>(r: &mut R) -> String {
 /// the client got. A failed assertion in the mock usually makes tinyresocks
 /// drop the client, so the mock's panic is reported first: it names the cause,
 /// while the client's empty read or reset only shows a symptom.
-async fn with_mock<T: Send + 'static>(
-    mock: JoinHandle<()>,
-    client: impl Future<Output = T> + Send + 'static,
-) -> T {
+async fn with_mock<T: Send + 'static>(mock: JoinHandle<()>, client: impl Future<Output = T> + Send + 'static) -> T {
     let client = tokio::spawn(client).await;
     match tokio::time::timeout(TIMEOUT, mock).await {
         Ok(Err(e)) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
@@ -206,7 +203,8 @@ async fn http_connect_basic_auth_retry() {
         r.get_mut().write_all(b"HTTP/1.0 200 Connection established\r\nVia: mock\r\n\r\n").await.unwrap();
         echo(r).await;
     });
-    let addr = redsocks(proxy, "type = http-connect; login = carol; password = pw; disclose_src = X-Forwarded-For;").await;
+    let addr =
+        redsocks(proxy, "type = http-connect; login = carol; password = pw; disclose_src = X-Forwarded-For;").await;
     assert_eq!(with_mock(mock, round_trip(addr, b"tunnelled")).await, b"tunnelled");
 }
 

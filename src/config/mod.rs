@@ -157,7 +157,11 @@ impl Config {
                 "redsocks" => redsocks.push(parse_redsocks(sec)?),
                 "redudp" => redudp.push(parse_redudp(sec)?),
                 "dnstc" | "dnsu2t" | "debug" => {
-                    log_warn!("section <{}> at line {} is not supported by tinyresocks, ignoring it", sec.name, sec.line);
+                    log_warn!(
+                        "section <{}> at line {} is not supported by tinyresocks, ignoring it",
+                        sec.name,
+                        sec.line
+                    );
                 }
                 other => return Err(ConfigError::new(sec.line, format!("unknown section <{other}>"))),
             }
@@ -171,10 +175,7 @@ impl Config {
 
 /// Feeds each `key = value` to `f`, which returns Ok(false) for an unknown key.
 /// A repeated key overrides the earlier value, as in C.
-fn for_each_entry(
-    sec: &Section,
-    mut f: impl FnMut(&str, &str) -> Result<bool, String>,
-) -> Result<(), ConfigError> {
+fn for_each_entry(sec: &Section, mut f: impl FnMut(&str, &str) -> Result<bool, String>) -> Result<(), ConfigError> {
     for e in &sec.entries {
         match f(&e.key, &e.value) {
             Ok(true) => {}
@@ -281,7 +282,9 @@ fn parse_redsocks(sec: &Section) -> Result<RedsocksConfig, ConfigError> {
             "disclose_src" => c.disclose_src = parse_disclose_src(v)?,
             "on_proxy_fail" => c.on_proxy_fail = parse_on_proxy_fail(v)?,
             "max_accept_backoff" => {
-                return Err("max_accept_backoff is not per-port setting anymore, move it from `redsocks` to `base`".into());
+                return Err(
+                    "max_accept_backoff is not per-port setting anymore, move it from `redsocks` to `base`".into()
+                );
             }
             _ => return Ok(false),
         }
@@ -539,9 +542,15 @@ dnstc { local_ip = 127.0.0.1; local_port = 5300; }
             err("base { redirector = generic; }\nbase { redirector = generic; }"),
             "file parsing error at line 2: only one instance of base is valid"
         );
-        assert_eq!(err("redsocks { type = socks5; }"), "file parsing error at line 1: there is no configured instance of `base`, check config file");
+        assert_eq!(
+            err("redsocks { type = socks5; }"),
+            "file parsing error at line 1: there is no configured instance of `base`, check config file"
+        );
         assert_eq!(err("redsocks {\n}"), "file parsing error at line 2: no `type` for redsocks");
-        assert_eq!(err("redsocks { type = socks6; }"), "file parsing error at line 1: invalid `type` <socks6> for redsocks");
+        assert_eq!(
+            err("redsocks { type = socks6; }"),
+            "file parsing error at line 1: invalid `type` <socks6> for redsocks"
+        );
         assert_eq!(
             err("redsocks { type = socks5; disclose_src = X-Forwarded-For; }"),
             "file parsing error at line 1: only `http-connect` supports `disclose_src` at the moment"

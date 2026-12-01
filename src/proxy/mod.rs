@@ -7,9 +7,9 @@
 //! read/write callback juggling.
 
 mod conn;
+pub mod http;
 pub mod socks4;
 pub mod socks5;
-pub mod http;
 #[cfg(test)]
 mod testutil;
 
@@ -22,8 +22,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::config::{ProxyType, RedsocksConfig};
 use crate::log::Level;
-use http::auth::AuthState;
 use crate::net::{Keepalive, tcp_connect};
+use http::auth::AuthState;
 
 /// Which side of the connection a failure came from. Client-side problems
 /// are logged at INFO and relay-side problems at NOTICE, as in redsocks.
@@ -145,9 +145,8 @@ impl Upstream {
     }
 
     pub async fn connect(&self) -> Result<Conn, Error> {
-        let s = tcp_connect(self.cfg.relayaddr, self.keepalive)
-            .await
-            .map_err(|e| Error::relay(format!("connect: {e}")))?;
+        let s =
+            tcp_connect(self.cfg.relayaddr, self.keepalive).await.map_err(|e| Error::relay(format!("connect: {e}")))?;
         Ok(Conn::new(s))
     }
 

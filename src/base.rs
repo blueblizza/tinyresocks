@@ -116,7 +116,9 @@ pub fn enter(b: &BaseConfig, p: &Prepared) -> Result<(), String> {
             return Err(errno_msg(format!("chroot({dir})")));
         }
     }
-    if (b.daemon || b.chroot.is_some()) && let Err(e) = std::env::set_current_dir("/") {
+    if (b.daemon || b.chroot.is_some())
+        && let Err(e) = std::env::set_current_dir("/")
+    {
         return Err(format!("chdir(\"/\"): {e}"));
     }
     // Drop root's supplementary groups too, or they survive setgid/setuid.

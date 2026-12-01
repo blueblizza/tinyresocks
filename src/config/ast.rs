@@ -114,10 +114,13 @@ mod tests {
         assert_eq!(secs.len(), 2);
         assert_eq!(secs[0].name, "base");
         assert_eq!(secs[0].end_line, 4);
-        assert_eq!(secs[0].entries, vec![
-            Entry { key: "a".into(), value: "1".into(), line: 2 },
-            Entry { key: "b".into(), value: "x y".into(), line: 3 },
-        ]);
+        assert_eq!(
+            secs[0].entries,
+            vec![
+                Entry { key: "a".into(), value: "1".into(), line: 2 },
+                Entry { key: "b".into(), value: "x y".into(), line: 3 },
+            ]
+        );
         assert_eq!(secs[1].name, "redsocks");
         assert!(secs[1].entries.is_empty());
     }
@@ -130,7 +133,10 @@ mod tests {
         assert_eq!(msg("}"), "file parsing error at line 1: can't close non-opened section");
         assert_eq!(msg("a = b;"), "file parsing error at line 1: assignment used outside of any section");
         assert_eq!(msg("s {\n k;\n}"), "file parsing error at line 2: assignment has only key <k> but no value");
-        assert_eq!(msg("s { a b c; }"), "file parsing error at line 1: invalid token order: key_token=a, value_token=b, next token=c");
+        assert_eq!(
+            msg("s { a b c; }"),
+            "file parsing error at line 1: invalid token order: key_token=a, value_token=b, next token=c"
+        );
         assert_eq!(msg("s {\n a = 1;\n"), "file parsing error at line 2: unclosed section");
         assert_eq!(msg("s"), "file parsing error at line 1: stale section_token");
     }

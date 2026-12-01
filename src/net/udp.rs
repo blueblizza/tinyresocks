@@ -39,7 +39,9 @@ fn recvmsg(fd: i32, buf: &mut [u8]) -> io::Result<(usize, SocketAddrV4, Option<S
     let n = n as usize;
     // SAFETY: the kernel filled `from` (or left it zeroed).
     let from = unsafe { from.assume_init() };
-    if msg.msg_namelen as usize != size_of::<libc::sockaddr_in>() || from.sin_family != libc::AF_INET as libc::sa_family_t {
+    if msg.msg_namelen as usize != size_of::<libc::sockaddr_in>()
+        || from.sin_family != libc::AF_INET as libc::sa_family_t
+    {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected address length or family"));
     }
     let from = sockaddr_to_v4(&from);
@@ -91,7 +93,8 @@ mod tests {
     #[tokio::test]
     async fn recv_plain_and_origdst() {
         // IP_RECVORIGDSTADDR works without privileges on a normal socket too.
-        let rx = UdpSocket::from_std(crate::net::udp_socket("127.0.0.1:0".parse().unwrap(), false, true).unwrap()).unwrap();
+        let rx =
+            UdpSocket::from_std(crate::net::udp_socket("127.0.0.1:0".parse().unwrap(), false, true).unwrap()).unwrap();
         let rx_addr = rx.local_addr().unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         tx.send_to(b"hello", rx_addr).await.unwrap();

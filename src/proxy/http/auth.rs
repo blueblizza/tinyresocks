@@ -88,7 +88,15 @@ fn md5_hex(parts: &[&str]) -> String {
 
 /// Computes the Digest credentials for the challenge parameters `params`.
 /// Only `qop=auth` (or no qop) is supported; `auth-int` alone is refused.
-pub fn digest(params: &str, user: &str, password: &str, method: &str, uri: &str, nc: u32, cnonce: &str) -> Option<String> {
+pub fn digest(
+    params: &str,
+    user: &str,
+    password: &str,
+    method: &str,
+    uri: &str,
+    nc: u32,
+    cnonce: &str,
+) -> Option<String> {
     let (mut realm, mut opaque, mut nonce, mut qop) = (None, None, None, None);
     let mut src = params;
     while let Some((name, value)) = extract_param(&mut src, b',') {

@@ -59,7 +59,14 @@ fn io_error(side: Side, op: &str, e: std::io::Error) -> Error {
 
 /// Copies `r` to `w` until EOF (after writing `prefix` first), then shuts
 /// down `w`. `bits` are the (read side, write side) flags to set.
-async fn copy<R, W>(r: &mut R, w: &mut W, prefix: Vec<u8>, st: &ConnState, from: Side, bits: (u8, u8)) -> Result<(), Error>
+async fn copy<R, W>(
+    r: &mut R,
+    w: &mut W,
+    prefix: Vec<u8>,
+    st: &ConnState,
+    from: Side,
+    bits: (u8, u8),
+) -> Result<(), Error>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
