@@ -28,6 +28,8 @@ async fn redsocks(proxy: SocketAddrV4, extra: &str) -> SocketAddrV4 {
         proxy.port()
     );
     let cfg = Config::parse(&text).unwrap();
+    // Parsing doesn't touch the logger; the binary applies these in base::prepare.
+    tinyresocks::log::preopen("stderr", cfg.base.log_debug, cfg.base.log_info).unwrap();
     let rcfg = cfg.redsocks[0].clone();
     let std_listener = tcp_listener("127.0.0.1:0".parse().unwrap(), 128).unwrap();
     let addr = v4(std_listener.local_addr().unwrap()).unwrap();
