@@ -101,6 +101,24 @@ fn spawn<T: Send + 'static>(f: impl Future<Output = T> + Send + 'static) -> Join
     tokio::spawn(f)
 }
 
+/// Runs the client side, then waits for the mock proxy before returning what
+/// the client got. A failed assertion in the mock usually makes tinyresocks
+/// drop the client, so the mock's panic is reported first: it names the cause,
+/// while the client's empty read or reset only shows a symptom.
+async fn with_mock<T: Send + 'static>(
+    mock: JoinHandle<()>,
+    client: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let client = tokio::spawn(client).await;
+    match tokio::time::timeout(TIMEOUT, mock).await {
+        Ok(Err(e)) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Ok(r) => r.unwrap(),
+        Err(_) if client.is_ok() => panic!("mock proxy did not finish"),
+        Err(_) => {}
+    }
+    client.unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))
+}
+
 #[tokio::test]
 async fn socks4() {
     let (l, proxy) = proxy_listener().await;
@@ -128,8 +146,7 @@ async fn socks4() {
     });
     let addr = redsocks(proxy, "type = socks4; login = alice;").await;
     addr_slot.set(addr).unwrap();
-    assert_eq!(round_trip(addr, b"hello socks4").await, b"hello socks4");
-    mock.await.unwrap();
+    assert_eq!(with_mock(mock, round_trip(addr, b"hello socks4")).await, b"hello socks4");
 }
 
 #[tokio::test]
@@ -153,8 +170,7 @@ async fn socks5_with_password() {
         echo(s).await;
     });
     let addr = redsocks(proxy, "type = socks5; login = bob; password = secret;").await;
-    assert_eq!(round_trip(addr, b"hello socks5").await, b"hello socks5");
-    mock.await.unwrap();
+    assert_eq!(with_mock(mock, round_trip(addr, b"hello socks5")).await, b"hello socks5");
 }
 
 #[tokio::test]
@@ -170,8 +186,7 @@ async fn socks5_failure_closes_client() {
         s.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap(); // connection refused
     });
     let addr = redsocks(proxy, "type = socks5;").await;
-    expect_dropped(addr).await;
-    mock.await.unwrap();
+    with_mock(mock, expect_dropped(addr)).await;
 }
 
 #[tokio::test]
@@ -201,8 +216,7 @@ async fn http_connect_basic_auth_retry() {
         echo(r).await;
     });
     let addr = redsocks(proxy, "type = http-connect; login = carol; password = pw; disclose_src = X-Forwarded-For;").await;
-    assert_eq!(round_trip(addr, b"tunnelled").await, b"tunnelled");
-    mock.await.unwrap();
+    assert_eq!(with_mock(mock, round_trip(addr, b"tunnelled")).await, b"tunnelled");
 }
 
 #[tokio::test]
@@ -220,8 +234,7 @@ async fn http_connect_forwards_error_page() {
         assert!(rest.is_empty());
     });
     let addr = redsocks(proxy, "type = http-connect; on_proxy_fail = forward_http_err;").await;
-    assert_eq!(round_trip(addr, b"ignored").await, page);
-    mock.await.unwrap();
+    assert_eq!(with_mock(mock, round_trip(addr, b"ignored")).await, page);
 }
 
 #[tokio::test]
@@ -242,9 +255,9 @@ async fn http_relay_rewrites_request() {
         r.get_mut().shutdown().await.unwrap();
     });
     let addr = redsocks(proxy, "type = http-relay;").await;
-    let got = round_trip(addr, b"GET /path HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n").await;
+    let req = b"GET /path HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n";
+    let got = with_mock(mock, round_trip(addr, req)).await;
     assert_eq!(got, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
-    mock.await.unwrap();
 }
 
 #[tokio::test]
