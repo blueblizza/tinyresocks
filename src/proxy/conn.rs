@@ -36,8 +36,10 @@ impl Conn {
 
     /// Reads more data into the buffer. EOF is reported as `UnexpectedEof`.
     async fn fill(&mut self) -> io::Result<()> {
-        if self.pos > 0 && self.pos == self.buf.len() {
-            self.buf.clear();
+        // Drop consumed bytes first, so a long run of lines that never ends
+        // exactly at the end of a read can't grow the buffer.
+        if self.pos > 0 {
+            self.buf.drain(..self.pos);
             self.pos = 0;
         }
         let mut chunk = [0u8; 4096];
@@ -118,6 +120,25 @@ mod tests {
         let (mut s, _) = c.into_parts();
         s.read_to_end(&mut rest).await.unwrap();
         assert_eq!(rest, b"DEF");
+    }
+
+    #[tokio::test]
+    async fn consumed_bytes_are_reclaimed() {
+        let (mut a, b) = pair().await;
+        let mut c = Conn::new(b);
+        // Lines that never end exactly at the end of a read.
+        let line = [b'x'; 97];
+        let writer = tokio::spawn(async move {
+            for _ in 0..2000 {
+                a.write_all(&line).await.unwrap();
+                a.write_all(b"\r\n").await.unwrap();
+            }
+        });
+        for _ in 0..2000 {
+            assert_eq!(c.read_line(1000).await.unwrap().len(), 97);
+            assert!(c.buf.len() <= 4096 + 1000, "buffer grew to {} bytes", c.buf.len());
+        }
+        writer.await.unwrap();
     }
 
     #[tokio::test]
