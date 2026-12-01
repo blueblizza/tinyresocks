@@ -8,8 +8,8 @@
 //! response head goes back to the client unchanged.
 //!
 //! The client may keep sending a body while we wait for the response, so its
-//! input is forwarded during the handshake as well. Up to
-//! [`RESEND_LIMIT`] bytes are kept in case a 407 forces a resend. Sending
+//! input is forwarded during the handshake as well. Up to 1 MiB of the
+//! request (`RESEND_LIMIT`) is kept in case a 407 forces a resend. Sending
 //! never holds up reading the response: a proxy may answer early (413, say)
 //! and stop reading the body.
 
