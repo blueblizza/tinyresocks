@@ -19,8 +19,13 @@ pub struct UdpInstance {
     pub keepalive: Keepalive,
     pub(super) creds: Option<(String, String)>,
     pub(super) listener: UdpSocket,
-    sessions: Mutex<HashMap<SocketAddrV4, Arc<Session>>>,
+    /// Keyed by (client, destination). redudp.c keys by client only, so a
+    /// client that reuses one socket for several destinations (TPROXY) would
+    /// have every datagram sent to the first one.
+    sessions: Mutex<HashMap<SessionKey, Arc<Session>>>,
 }
+
+type SessionKey = (SocketAddrV4, SocketAddrV4);
 
 impl UdpInstance {
     /// `listener` is the socket bound before privileges were dropped (see
@@ -41,7 +46,7 @@ impl UdpInstance {
         }))
     }
 
-    fn sessions(&self) -> MutexGuard<'_, HashMap<SocketAddrV4, Arc<Session>>> {
+    fn sessions(&self) -> MutexGuard<'_, HashMap<SessionKey, Arc<Session>>> {
         self.sessions.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -72,15 +77,14 @@ impl UdpInstance {
     }
 
     fn on_packet(self: &Arc<Self>, client: SocketAddrV4, dest: SocketAddrV4, pkt: &[u8]) {
-        let existing = self.sessions().get(&client).cloned();
+        let existing = self.sessions().get(&(client, dest)).cloned();
         if let Some(s) = existing {
-            // Sessions are keyed by client address only, as in redudp.c.
             s.client_packet(pkt);
             return;
         }
         let s = Session::new(client, dest, self.cfg.max_pktqueue);
         s.client_packet(pkt);
-        self.sessions().insert(client, s.clone());
+        self.sessions().insert((client, dest), s.clone());
         clog!(Level::Info, SocketAddr::V4(client), SocketAddr::V4(dest), "got 1st packet from client");
         let task = tokio::spawn(session::run(self.clone(), s.clone()));
         s.set_abort(task.abort_handle());
@@ -89,8 +93,9 @@ impl UdpInstance {
     /// Forgets a finished session (unless a newer one took its place).
     pub(super) fn remove(&self, s: &Arc<Session>) {
         let mut sessions = self.sessions();
-        if sessions.get(&s.client).is_some_and(|cur| Arc::ptr_eq(cur, s)) {
-            sessions.remove(&s.client);
+        let key = (s.client, s.dest);
+        if sessions.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, s)) {
+            sessions.remove(&key);
         }
     }
 
@@ -189,6 +194,44 @@ mod tests {
         })
         .await
         .expect("session ends with the control connection");
+    }
+
+    #[tokio::test]
+    async fn one_session_per_client_and_destination() {
+        // A proxy that accepts the control connections and never answers,
+        // so the sessions stay pending.
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = crate::net::v4(tcp.local_addr().unwrap()).unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = tcp.accept().await {
+                held.push(s);
+            }
+        });
+        let cfg = RedudpConfig {
+            bindaddr: localhost(0),
+            relayaddr: proxy,
+            login: None,
+            password: None,
+            destaddr: SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, 0),
+            udp_timeout: 30,
+            udp_timeout_stream: 180,
+            max_pktqueue: 5,
+        };
+        let listener = crate::net::udp_socket(localhost(0), false, false).unwrap();
+        let inst = UdpInstance::new(cfg, Keepalive::default(), listener).unwrap();
+
+        let client = localhost(4000);
+        let (dns1, dns2) = (localhost(53), SocketAddrV4::new([127, 0, 0, 2].into(), 53));
+        inst.on_packet(client, dns1, b"a");
+        inst.on_packet(client, dns2, b"b");
+        inst.on_packet(client, dns1, b"c");
+        assert_eq!(inst.session_count(), 2, "a new destination gets its own session");
+        let s1 = inst.sessions().get(&(client, dns1)).cloned().unwrap();
+        let s2 = inst.sessions().get(&(client, dns2)).cloned().unwrap();
+        assert_eq!((s1.dest, s1.queued()), (dns1, 2));
+        assert_eq!((s2.dest, s2.queued()), (dns2, 1));
+        inst.drop_all();
     }
 
     #[tokio::test]

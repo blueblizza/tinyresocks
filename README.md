@@ -45,6 +45,9 @@ Differences from redsocks:
 - Listening sockets are bound before chroot and setuid. This lets an
   unprivileged daemon listen on privileged ports.
 - Digest auth also accepts a `qop` list that contains `auth`.
+- redudp keeps one session per client address and destination, not per
+  client address. In TPROXY mode a client that sends to several
+  destinations from one socket no longer has them all sent to the first.
 - `udp_timeout_stream` is validated but, as in redsocks, not used yet.
 
 ## Design

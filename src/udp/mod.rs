@@ -1,9 +1,9 @@
 //! Transparent UDP redirector: the `redudp { }` instances, relaying
 //! datagrams through SOCKS5 UDP ASSOCIATE (port of redudp.c).
 //!
-//! A session is created per client address on its first datagram. Until the
-//! proxy answers the UDP ASSOCIATE request, up to `max_pktqueue` datagrams
-//! are queued; later ones are forwarded right away. The session ends after
+//! A session is created per (client, destination) pair on its first
+//! datagram. Until the proxy answers the UDP ASSOCIATE request, up to
+//! `max_pktqueue` datagrams are queued; later ones are forwarded right away. The session ends after
 //! `udp_timeout` seconds without traffic or when the proxy closes the TCP
 //! control connection.
 
