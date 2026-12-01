@@ -2,6 +2,7 @@
 //! helpers they share.
 
 pub mod auth;
+pub mod connect;
 
 use std::io;
 

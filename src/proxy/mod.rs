@@ -10,15 +10,19 @@ mod conn;
 pub mod socks4;
 pub mod socks5;
 pub mod http;
+#[cfg(test)]
+mod testutil;
 
 pub use conn::Conn;
 
 use std::fmt;
 use std::io;
 use std::net::SocketAddrV4;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::config::{ProxyType, RedsocksConfig};
 use crate::log::Level;
+use http::auth::AuthState;
 use crate::net::{Keepalive, tcp_connect};
 
 /// Which side of the connection a failure came from. Client-side problems
@@ -108,6 +112,8 @@ pub struct Upstream {
     pub keepalive: Keepalive,
     /// Validated SOCKS5 credentials.
     socks5_creds: Option<(String, String)>,
+    /// Last HTTP proxy challenge, shared by all connections of the instance.
+    http_auth: Mutex<AuthState>,
 }
 
 impl Upstream {
@@ -123,7 +129,16 @@ impl Upstream {
             ProxyType::Socks5 => socks5::sanitize_creds(cfg.login.clone(), cfg.password.clone()),
             _ => None,
         };
-        Upstream { cfg, keepalive, socks5_creds }
+        Upstream { cfg, keepalive, socks5_creds, http_auth: Mutex::default() }
+    }
+
+    fn http_auth(&self) -> MutexGuard<'_, AuthState> {
+        self.http_auth.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Login and password for HTTP proxies; both are required.
+    fn http_creds(&self) -> Option<(&str, &str)> {
+        Some((self.cfg.login.as_deref()?, self.cfg.password.as_deref()?))
     }
 
     pub async fn connect(&self) -> Result<Conn, Error> {
@@ -134,6 +149,9 @@ impl Upstream {
     }
 
     pub async fn establish(&self, client: Conn, target: &Target) -> Result<Established, Error> {
+        if self.cfg.proxy == ProxyType::HttpConnect {
+            return http::connect::establish(self, client, target).await;
+        }
         let mut relay = self.connect().await?;
         match self.cfg.proxy {
             ProxyType::Socks4 => socks4::handshake(&mut relay, target.dest, self.cfg.login.as_deref()).await?,
