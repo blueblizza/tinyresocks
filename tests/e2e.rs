@@ -92,10 +92,6 @@ async fn read_head<R: AsyncBufReadExt + Unpin>(r: &mut R) -> String {
     }
 }
 
-fn spawn<T: Send + 'static>(f: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
-    tokio::spawn(f)
-}
-
 /// Runs the client side, then waits for the mock proxy before returning what
 /// the client got. A failed assertion in the mock usually makes tinyresocks
 /// drop the client, so the mock's panic is reported first: it names the cause,
@@ -119,7 +115,7 @@ async fn socks4() {
     let (l, proxy) = proxy_listener().await;
     let addr_slot = Arc::new(std::sync::OnceLock::<SocketAddrV4>::new());
     let slot = addr_slot.clone();
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         let (mut s, _) = l.accept().await.unwrap();
         let mut req = [0u8; 8];
         s.read_exact(&mut req).await.unwrap();
@@ -147,7 +143,7 @@ async fn socks4() {
 #[tokio::test]
 async fn socks5_with_password() {
     let (l, proxy) = proxy_listener().await;
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         let (mut s, _) = l.accept().await.unwrap();
         let mut m = [0u8; 4];
         s.read_exact(&mut m).await.unwrap();
@@ -171,7 +167,7 @@ async fn socks5_with_password() {
 #[tokio::test]
 async fn socks5_failure_closes_client() {
     let (l, proxy) = proxy_listener().await;
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         let (mut s, _) = l.accept().await.unwrap();
         let mut m = [0u8; 3];
         s.read_exact(&mut m).await.unwrap();
@@ -187,7 +183,7 @@ async fn socks5_failure_closes_client() {
 #[tokio::test]
 async fn http_connect_basic_auth_retry() {
     let (l, proxy) = proxy_listener().await;
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         // First attempt: no credentials, ask for Basic auth.
         let (s, _) = l.accept().await.unwrap();
         let mut r = BufReader::new(s);
@@ -218,7 +214,7 @@ async fn http_connect_basic_auth_retry() {
 async fn http_connect_forwards_error_page() {
     let (l, proxy) = proxy_listener().await;
     let page = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 4\r\n\r\nnope";
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         let (s, _) = l.accept().await.unwrap();
         let mut r = BufReader::new(s);
         read_head(&mut r).await;
@@ -235,7 +231,7 @@ async fn http_connect_forwards_error_page() {
 #[tokio::test]
 async fn http_relay_rewrites_request() {
     let (l, proxy) = proxy_listener().await;
-    let mock = spawn(async move {
+    let mock = tokio::spawn(async move {
         let (s, _) = l.accept().await.unwrap();
         let mut r = BufReader::new(s);
         let head = read_head(&mut r).await;
