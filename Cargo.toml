@@ -1,0 +1,18 @@
+[package]
+name = "tinyresocks"
+version = "0.1.0"
+edition = "2024"
+description = "Transparent TCP/UDP-to-proxy redirector (Rust rewrite of redsocks)"
+license = "Apache-2.0"
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "time", "signal", "sync", "macros"] }
+socket2 = { version = "0.6", features = ["all"] }
+libc = "0.2"
+base64 = "0.22"
+md-5 = "0.10"
+getrandom = "0.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
