@@ -9,14 +9,16 @@
 //!
 //! The client may keep sending a body while we wait for the response, so its
 //! input is forwarded during the handshake as well. Up to
-//! [`RESEND_LIMIT`] bytes are kept in case a 407 forces a resend.
+//! [`RESEND_LIMIT`] bytes are kept in case a 407 forces a resend. Sending
+//! never holds up reading the response: a proxy may answer early (413, say)
+//! and stop reading the body.
 
 use std::net::SocketAddrV4;
 
 use tokio::io::AsyncReadExt;
 
 use super::auth::{self, Attempt, Challenge, REQUEST_HEADER};
-use super::{find_challenge, push_line, read_status_line, skip_headers, starts_with_ignore_case, status_code};
+use super::{find_challenge, push_line, read_status_line_sending, skip_headers, starts_with_ignore_case, status_code};
 use crate::proxy::{Conn, Error, Established, PumpMode, Target, Upstream};
 
 pub const CVE_WARNING: &str = "You should avoid `http-relay`, e.g. due to CVE-2009-0801";
@@ -26,6 +28,8 @@ const CLIENT_LINE_LIMIT: usize = 64 * 1024;
 /// Most request bytes (headers and body) kept for a resend after 407.
 const RESEND_LIMIT: usize = 1024 * 1024;
 const MAX_ATTEMPTS: usize = 3;
+/// Most request bytes read from the client ahead of what the proxy has taken.
+const SEND_AHEAD: usize = 64 * 1024;
 
 /// A rewritten request ready to send to the proxy.
 #[derive(Debug, Default)]
@@ -71,19 +75,19 @@ pub async fn establish(up: &Upstream, mut client: Conn, target: &Target) -> Resu
         }
         out.extend_from_slice(&req.head);
         out.extend_from_slice(&req.body);
-        relay.write_all(&out).await.map_err(Error::relay_io)?;
 
-        // Wait for the status line, passing on any request body meanwhile.
+        // Send the request and wait for the status line, passing on any
+        // request body meanwhile.
         let mut chunk = vec![0u8; 16 * 1024];
         let line = loop {
             tokio::select! {
-                line = read_status_line(&mut relay) => break line?,
-                n = client.stream.read(&mut chunk), if client_open => {
+                line = read_status_line_sending(&mut relay, &mut out) => break line?,
+                n = client.stream.read(&mut chunk), if client_open && out.len() < SEND_AHEAD => {
                     match n.map_err(Error::client_io)? {
                         0 => client_open = false,
                         n => {
                             req.append_body(&chunk[..n]);
-                            relay.write_all(&chunk[..n]).await.map_err(Error::relay_io)?;
+                            out.extend_from_slice(&chunk[..n]);
                         }
                     }
                 }
@@ -111,6 +115,8 @@ pub async fn establish(up: &Upstream, mut client: Conn, target: &Target) -> Resu
                 let mut to_client = Vec::new();
                 push_line(&mut to_client, &line);
                 skip_headers(&mut relay, Some(&mut to_client)).await?;
+                // What the proxy hasn't taken yet goes first in the pump.
+                client.unread(out);
                 return Ok(Established { client, relay, to_client, mode: PumpMode::Both });
             }
             Some(_) => return Err(Error::relay(format!("HTTP Proxy error: {line}"))),
@@ -238,6 +244,44 @@ mod tests {
         let req = read_request(&mut client, "1.2.3.4:8080".parse().unwrap()).await.unwrap();
         assert_eq!(req.firstline, "GET http://1.2.3.4:8080/ HTTP/1.0\r\n");
         assert!(req.head.starts_with(b"Host: 1.2.3.4:8080\r\n"));
+    }
+
+    #[tokio::test]
+    async fn early_response_during_upload() {
+        use std::time::Duration;
+        use tokio::io::AsyncReadExt;
+
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = crate::net::v4(l.local_addr().unwrap()).unwrap();
+        let reply = b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\n\r\n";
+        let proxy = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(s.read_u8().await.unwrap());
+            }
+            // Leave the upload unread until the socket buffers are full, then
+            // refuse it, and never read again.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            s.write_all(reply).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let (mut peer, client) = pair().await;
+        let uploader = tokio::spawn(async move {
+            peer.write_all(b"POST /up HTTP/1.1\r\nHost: site\r\nContent-Length: 1073741824\r\n\r\n").await.unwrap();
+            let chunk = vec![0u8; 64 * 1024];
+            while peer.write_all(&chunk).await.is_ok() {}
+        });
+
+        let up = upstream(config(ProxyType::HttpRelay, addr));
+        let target = Target { client_addr: "10.0.0.2:1000".parse().unwrap(), dest: "5.6.7.8:80".parse().unwrap() };
+        let est = tokio::time::timeout(Duration::from_secs(5), establish(&up, client, &target))
+            .await
+            .expect("the early response is not stuck behind the upload")
+            .unwrap();
+        assert_eq!(est.to_client, reply);
+        uploader.abort();
+        proxy.abort();
     }
 
     #[tokio::test]

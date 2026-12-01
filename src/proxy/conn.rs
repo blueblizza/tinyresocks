@@ -34,21 +34,37 @@ impl Conn {
         rest
     }
 
-    /// Reads more data into the buffer. EOF is reported as `UnexpectedEof`.
-    async fn fill(&mut self) -> io::Result<()> {
-        // Drop consumed bytes first, so a long run of lines that never ends
-        // exactly at the end of a read can't grow the buffer.
+    /// Puts `data` back in front of the bytes not consumed yet.
+    pub fn unread(&mut self, mut data: Vec<u8>) {
+        data.extend_from_slice(self.buffered());
+        self.buf = data;
+        self.pos = 0;
+    }
+
+    /// Drops consumed bytes, so a long run of lines that never ends exactly
+    /// at the end of a read can't grow the buffer.
+    fn compact(&mut self) {
         if self.pos > 0 {
             self.buf.drain(..self.pos);
             self.pos = 0;
         }
-        let mut chunk = [0u8; 4096];
-        let n = self.stream.read(&mut chunk).await?;
-        if n == 0 {
+    }
+
+    /// Appends one read's result to the buffer. EOF is reported as `UnexpectedEof`.
+    fn append(&mut self, chunk: &[u8]) -> io::Result<()> {
+        if chunk.is_empty() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "EOF"));
         }
-        self.buf.extend_from_slice(&chunk[..n]);
+        self.buf.extend_from_slice(chunk);
         Ok(())
+    }
+
+    /// Reads more data into the buffer.
+    async fn fill(&mut self) -> io::Result<()> {
+        self.compact();
+        let mut chunk = [0u8; 4096];
+        let n = self.stream.read(&mut chunk).await?;
+        self.append(&chunk[..n])
     }
 
     /// Reads exactly `n` bytes.
@@ -65,6 +81,14 @@ impl Conn {
     /// (libevent's `EVBUFFER_EOL_CRLF`). Fails if no line end is found within
     /// `limit` bytes.
     pub async fn read_line(&mut self, limit: usize) -> io::Result<String> {
+        self.read_line_sending(limit, &mut Vec::new()).await
+    }
+
+    /// Like [`read_line`](Self::read_line), but while waiting it also writes
+    /// `out` to the stream, removing what was written. Reading never waits
+    /// for the write, so a peer that answers early and stops reading can't
+    /// hold up its answer. Cancel safe: no byte read or written is lost.
+    pub async fn read_line_sending(&mut self, limit: usize, out: &mut Vec<u8>) -> io::Result<String> {
         loop {
             if let Some(i) = self.buffered().iter().position(|&b| b == b'\n') {
                 let mut line = &self.buf[self.pos..self.pos + i];
@@ -78,7 +102,31 @@ impl Conn {
             if self.buffered().len() >= limit {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("line is longer than {limit} bytes")));
             }
-            self.fill().await?;
+            if out.is_empty() {
+                self.fill().await?;
+                continue;
+            }
+            tokio::select! {
+                biased;
+                r = self.stream.readable() => r?,
+                r = self.stream.writable() => r?,
+            }
+            // Readiness can be stale; WouldBlock clears it and we wait again.
+            self.compact();
+            let mut chunk = [0u8; 4096];
+            match self.stream.try_read(&mut chunk) {
+                Ok(n) => {
+                    self.append(&chunk[..n])?;
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+            match self.stream.try_write(out) {
+                Ok(n) => drop(out.drain(..n)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
         }
     }
 

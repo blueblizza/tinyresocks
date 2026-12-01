@@ -32,7 +32,13 @@ pub fn status_code(line: &str) -> Option<u32> {
 
 /// Reads the status line of a proxy response.
 pub async fn read_status_line(relay: &mut Conn) -> Result<String, Error> {
-    relay.read_line(HEAD_LIMIT).await.map_err(|e| head_error(relay, e))
+    read_status_line_sending(relay, &mut Vec::new()).await
+}
+
+/// Reads the status line of a proxy response while sending `out` to the
+/// proxy (see [`Conn::read_line_sending`]).
+pub async fn read_status_line_sending(relay: &mut Conn, out: &mut Vec<u8>) -> Result<String, Error> {
+    relay.read_line_sending(HEAD_LIMIT, out).await.map_err(|e| head_error(relay, e))
 }
 
 /// Reads header lines up to and including the empty line that ends the head.
