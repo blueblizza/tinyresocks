@@ -21,6 +21,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// Starts one redsocks instance for `proxy` with extra config lines; returns
 /// the address clients connect to.
 async fn redsocks(proxy: SocketAddrV4, extra: &str) -> SocketAddrV4 {
+    serve(&config(proxy, extra), 0, Tracker::new(100, 0, 100))
+}
+
+fn config(proxy: SocketAddrV4, extra: &str) -> Config {
     let text = format!(
         "base {{ redirector = generic; log_info = off; }}\n\
          redsocks {{ local_ip = 127.0.0.1; local_port = 1; ip = 127.0.0.1; port = {}; {extra} }}",
@@ -29,11 +33,17 @@ async fn redsocks(proxy: SocketAddrV4, extra: &str) -> SocketAddrV4 {
     let cfg = Config::parse(&text).unwrap();
     // Parsing doesn't touch the logger; the binary applies these in base::prepare.
     tinyresocks::log::preopen("stderr", cfg.base.log_debug, cfg.base.log_info).unwrap();
+    cfg
+}
+
+/// Serves the config's first `redsocks` section on a new listener as
+/// instance `index`; returns the listener's address.
+fn serve(cfg: &Config, index: usize, tracker: Arc<Tracker>) -> SocketAddrV4 {
     let std_listener = tcp_listener("127.0.0.1:0".parse().unwrap(), 128).unwrap();
     let addr = v4(std_listener.local_addr().unwrap()).unwrap();
     let listener = tokio::net::TcpListener::from_std(std_listener).unwrap();
-    let inst = Arc::new(Instance::new(0, cfg.redsocks[0].clone(), &cfg.base));
-    tokio::spawn(tcp::serve(listener, inst, Tracker::new(100, 0, 100)));
+    let inst = Arc::new(Instance::new(index, cfg.redsocks[0].clone(), &cfg.base));
+    tokio::spawn(tcp::serve(listener, inst, tracker));
     addr
 }
 
@@ -259,4 +269,44 @@ async fn proxy_down_closes_client() {
     let addr = redsocks(proxy, "type = socks5;").await;
     expect_dropped(addr).await;
     drop(held);
+}
+
+#[tokio::test]
+async fn conn_max_holds_across_listeners() {
+    // The proxy never answers, which keeps clients registered. It drops the
+    // first client's connection on request, then reports the next one.
+    let (l, proxy) = proxy_listener().await;
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let (next_tx, next_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (first, _) = l.accept().await.unwrap();
+        let _ = release_rx.await;
+        drop(first);
+        let (_second, _) = l.accept().await.unwrap();
+        let _ = next_tx.send(());
+        std::future::pending::<()>().await;
+    });
+    let cfg = config(proxy, "type = socks5;");
+    let tracker = Tracker::new(1, 0, 10);
+    let first = serve(&cfg, 0, tracker.clone());
+    let second = serve(&cfg, 1, tracker.clone());
+
+    let _a = TcpStream::connect(SocketAddr::V4(first)).await.unwrap();
+    tokio::time::timeout(TIMEOUT, async {
+        while tracker.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("first client registered");
+    // The second listener was already waiting in accept() when the first
+    // one filled the last slot.
+    let _b = TcpStream::connect(SocketAddr::V4(second)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(tracker.len(), 1, "redsocks_conn_max = 1 is shared by both listeners");
+
+    // Once the first client is gone, the waiting one is admitted.
+    release_tx.send(()).unwrap();
+    tokio::time::timeout(TIMEOUT, next_rx).await.expect("second client admitted").unwrap();
+    assert_eq!(tracker.len(), 1);
 }

@@ -32,7 +32,17 @@ impl Instance {
 pub async fn serve(listener: TcpListener, inst: Arc<Instance>, tracker: Arc<Tracker>) {
     loop {
         tracker.gate().await;
-        let stream = match listener.accept().await {
+        // Another listener may fill the last slot while this one waits in
+        // accept(). A pause abandons the wait, as redsocks' event_del on every
+        // listener does. Registration below follows accept() without an
+        // await, so on the current-thread runtime no other listener can
+        // accept in between.
+        let accepted = tokio::select! {
+            biased;
+            _ = tracker.paused() => continue,
+            r = listener.accept() => r,
+        };
+        let stream = match accepted {
             Ok((stream, _)) => stream,
             Err(e) => {
                 tracker.accept_failed(&e);

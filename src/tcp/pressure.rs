@@ -129,6 +129,11 @@ impl Tracker {
         self.paused.subscribe()
     }
 
+    /// Resolves once accepting is paused (at once if it already is).
+    pub async fn paused(&self) {
+        let _ = self.subscribe().wait_for(Option::is_some).await;
+    }
+
     /// Waits until accepting is allowed (`redsocks_accept_backoff`).
     pub async fn gate(&self) {
         let mut rx = self.subscribe();
