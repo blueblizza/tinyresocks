@@ -8,6 +8,7 @@
 
 mod conn;
 pub mod socks4;
+pub mod socks5;
 
 pub use conn::Conn;
 
@@ -104,6 +105,8 @@ pub struct Target {
 pub struct Upstream {
     pub cfg: RedsocksConfig,
     pub keepalive: Keepalive,
+    /// Validated SOCKS5 credentials.
+    socks5_creds: Option<(String, String)>,
 }
 
 impl Upstream {
@@ -115,7 +118,11 @@ impl Upstream {
         {
             log_warn!("password <{pw}> is ignored for socks4 connections");
         }
-        Upstream { cfg, keepalive }
+        let socks5_creds = match cfg.proxy {
+            ProxyType::Socks5 => socks5::sanitize_creds(cfg.login.clone(), cfg.password.clone()),
+            _ => None,
+        };
+        Upstream { cfg, keepalive, socks5_creds }
     }
 
     pub async fn connect(&self) -> Result<Conn, Error> {
@@ -129,6 +136,10 @@ impl Upstream {
         let mut relay = self.connect().await?;
         match self.cfg.proxy {
             ProxyType::Socks4 => socks4::handshake(&mut relay, target.dest, self.cfg.login.as_deref()).await?,
+            ProxyType::Socks5 => {
+                let creds = self.socks5_creds.as_ref().map(|(l, p)| (l.as_str(), p.as_str()));
+                socks5::connect(&mut relay, target.dest, creds).await?
+            }
             other => return Err(Error::relay(format!("{} is not implemented yet", other.name()))),
         }
         Ok(Established { client, relay, to_client: Vec::new(), mode: PumpMode::Both })
