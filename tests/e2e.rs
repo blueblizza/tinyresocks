@@ -249,9 +249,12 @@ async fn http_relay_rewrites_request() {
 
 #[tokio::test]
 async fn proxy_down_closes_client() {
-    // Nothing listens on the proxy port.
-    let (l, proxy) = proxy_listener().await;
-    drop(l);
+    // Nothing listens on the proxy port. The socket stays bound without
+    // listen(), so connects are refused and no parallel test can take the port.
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let proxy = v4(held.local_addr().unwrap()).unwrap();
     let addr = redsocks(proxy, "type = socks5;").await;
     expect_dropped(addr).await;
+    drop(held);
 }
